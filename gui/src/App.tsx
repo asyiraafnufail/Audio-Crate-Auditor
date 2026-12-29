@@ -290,9 +290,13 @@ export default function App() {
                 tracks={report.tracks}
                 filter={statusFilter}
                 onFilterChange={setStatusFilter}
+                onActionError={setErrorMsg}
               />
             ) : (
-              <DuplicateView groups={report.duplicate_groups} />
+              <DuplicateView
+                groups={report.duplicate_groups}
+                onActionError={setErrorMsg}
+              />
             )}
           </>
         )}

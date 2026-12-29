@@ -58,6 +58,7 @@ pub struct TrackReport {
     pub duration_secs: Option<f64>,
     pub missing_tags: Vec<String>,
     pub cutoff_hz: Option<f32>,
+    pub spectrum_profile: Vec<f32>,
     pub quality_status: QualityStatus,
     pub is_lossless_format: bool,
     pub duplicate_group_id: Option<usize>,

@@ -77,11 +77,37 @@ fn export_report(
     Ok(out_path)
 }
 
+#[tauri::command]
+fn reveal_in_explorer(path: String) -> Result<(), String> {
+    let target = std::path::Path::new(&path);
+    if !target.exists() {
+        return Err(format!("File tidak ditemukan: {path}"));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(format!("/select,{path}"))
+            .spawn()
+            .map_err(|err| format!("Gagal membuka File Explorer: {err}"))?;
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("Fitur Buka di Explorer saat ini hanya tersedia di Windows.".to_string())
+    }
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(LastReport::default())
-        .invoke_handler(tauri::generate_handler![scan_crate, export_report])
+        .invoke_handler(tauri::generate_handler![
+            scan_crate,
+            export_report,
+            reveal_in_explorer
+        ])
         .build(tauri::generate_context!());
 
     match app {

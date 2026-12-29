@@ -53,10 +53,11 @@ pub fn audit_single_file(path: &Path, min_cutoff_hz: f32) -> TrackReport {
         }
     };
 
-    let (cutoff_hz, sample_rate_hz, duration_secs, is_lossless_format, quality_status) =
+    let (cutoff_hz, spectrum_profile, sample_rate_hz, duration_secs, is_lossless_format, quality_status) =
         match spectral::analyze_spectrum(path, meta.bitrate_kbps, min_cutoff_hz) {
             Ok(spec) => (
                 spec.cutoff_hz,
+                spec.spectrum_profile,
                 Some(spec.sample_rate_hz).or(meta.sample_rate_hz),
                 meta.duration_secs.or(spec.duration_secs),
                 spec.is_lossless_codec,
@@ -66,6 +67,7 @@ pub fn audit_single_file(path: &Path, min_cutoff_hz: f32) -> TrackReport {
                 errors.push(format!("spectral: {err}"));
                 (
                     None,
+                    Vec::new(),
                     meta.sample_rate_hz,
                     meta.duration_secs,
                     extension_is_lossless(&extension),
@@ -96,6 +98,7 @@ pub fn audit_single_file(path: &Path, min_cutoff_hz: f32) -> TrackReport {
         duration_secs,
         missing_tags: meta.missing_tags,
         cutoff_hz,
+        spectrum_profile,
         quality_status,
         is_lossless_format,
         duplicate_group_id: None,

@@ -23,6 +23,7 @@ export interface TrackReport {
   duration_secs: number | null;
   missing_tags: string[];
   cutoff_hz: number | null;
+  spectrum_profile: number[];
   quality_status: QualityStatus;
   is_lossless_format: boolean;
   duplicate_group_id: number | null;
@@ -88,4 +89,14 @@ export function formatFileSize(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${bytes} B`;
+}
+
+export function isFlaggedTrack(track: TrackReport): boolean {
+  return (
+    track.quality_status === "SuspectedUpscale" ||
+    track.quality_status === "LowQualityLossy" ||
+    track.quality_status === "Unreadable" ||
+    track.missing_tags.length > 0 ||
+    track.error !== null
+  );
 }

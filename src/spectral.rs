@@ -20,6 +20,7 @@ use symphonia::core::units::Time;
 use crate::models::QualityStatus;
 
 pub const DEFAULT_MIN_CUTOFF_HZ: f32 = 19_000.0;
+pub const SPECTRUM_PROFILE_BINS: usize = 64;
 const FFT_SIZE: usize = 4096;
 const HOP_SIZE: usize = 2048;
 const SEGMENT_SECS: f64 = 5.0;
@@ -34,6 +35,7 @@ const SMOOTH_RADIUS: usize = 3;
 #[derive(Debug, Clone)]
 pub struct SpectralResult {
     pub cutoff_hz: Option<f32>,
+    pub spectrum_profile: Vec<f32>,
     pub sample_rate_hz: u32,
     pub duration_secs: Option<f64>,
     pub is_lossless_codec: bool,
@@ -73,7 +75,27 @@ fn compute_rms(samples: &[f32]) -> f32 {
     (sum_sq / samples.len() as f32).sqrt()
 }
 
-pub fn estimate_cutoff_hz(samples: &[f32], sample_rate: u32) -> Option<f32> {
+fn downsample_profile(db_spectrum: &[f32], bins: usize) -> Vec<f32> {
+    if db_spectrum.is_empty() || bins == 0 {
+        return Vec::new();
+    }
+
+    let len = db_spectrum.len();
+    let mut profile = Vec::with_capacity(bins);
+    for b in 0..bins {
+        let start = b * len / bins;
+        let end = ((b + 1) * len / bins).max(start + 1).min(len);
+        let peak = db_spectrum[start..end]
+            .iter()
+            .copied()
+            .reduce(f32::max)
+            .unwrap_or(-90.0);
+        profile.push(peak.clamp(-90.0, 0.0));
+    }
+    profile
+}
+
+fn estimate_cutoff_and_profile(samples: &[f32], sample_rate: u32) -> Option<(f32, Vec<f32>)> {
     if sample_rate == 0 || samples.len() < FFT_SIZE {
         return None;
     }
@@ -161,6 +183,8 @@ pub fn estimate_cutoff_hz(samples: &[f32], sample_rate: u32) -> Option<f32> {
         return None;
     }
 
+    let profile = downsample_profile(&db_spectrum, SPECTRUM_PROFILE_BINS);
+
     for i in (scan_lo..=scan_hi).rev() {
         let win_start = i.saturating_sub(SMOOTH_RADIUS);
         let win_end = (i + SMOOTH_RADIUS).min(num_bins - 1);
@@ -168,11 +192,15 @@ pub fn estimate_cutoff_hz(samples: &[f32], sample_rate: u32) -> Option<f32> {
         let smoothed: f32 = db_spectrum[win_start..=win_end].iter().sum::<f32>() / count;
 
         if smoothed >= CUTOFF_DB_THRESHOLD {
-            return Some((i as f32 * bin_hz).min(nyquist));
+            return Some(((i as f32 * bin_hz).min(nyquist), profile));
         }
     }
 
-    Some(scan_lo as f32 * bin_hz)
+    Some((scan_lo as f32 * bin_hz, profile))
+}
+
+pub fn estimate_cutoff_hz(samples: &[f32], sample_rate: u32) -> Option<f32> {
+    estimate_cutoff_and_profile(samples, sample_rate).map(|(cutoff, _)| cutoff)
 }
 
 pub fn classify_quality(
@@ -389,17 +417,23 @@ pub fn analyze_spectrum(
         segments = pick_highest_energy_segments(&sequential, segment_samples, SAMPLE_POSITIONS.len());
     }
 
-    // Gunakan nilai cutoff tertinggi antar segmen aktif agar intro/breakdown pelan tidak memicu false positive.
-    let cutoff_hz = segments
+    // Gunakan segmen aktif dengan cutoff tertinggi beserta profil spektrumnya agar intro/breakdown pelan tidak memicu false positive.
+    let best = segments
         .iter()
-        .filter_map(|seg| estimate_cutoff_hz(seg, sample_rate_hz))
-        .reduce(f32::max);
+        .filter_map(|seg| estimate_cutoff_and_profile(seg, sample_rate_hz))
+        .max_by(|a, b| a.0.total_cmp(&b.0));
+
+    let (cutoff_hz, spectrum_profile) = match best {
+        Some((hz, profile)) => (Some(hz), profile),
+        None => (None, Vec::new()),
+    };
 
     let quality_status =
         classify_quality(cutoff_hz, sample_rate_hz, lossless, bitrate_kbps, min_cutoff_hz);
 
     Ok(SpectralResult {
         cutoff_hz,
+        spectrum_profile,
         sample_rate_hz,
         duration_secs,
         is_lossless_codec: lossless,
@@ -487,6 +521,22 @@ mod tests {
         assert_eq!(
             classify_quality(Some(19_500.0), 44_100, false, Some(320), DEFAULT_MIN_CUTOFF_HZ),
             QualityStatus::LossyOk
+        );
+    }
+
+    #[test]
+    fn profile_captures_band_limit_drop() {
+        let sr = 44_100;
+        let signal = generate_multitone(sr, 2.0, 15_500.0);
+        let res = estimate_cutoff_and_profile(&signal, sr);
+        assert!(res.is_some());
+        let (_cutoff, profile) = res.unwrap_or((0.0, Vec::new()));
+        assert_eq!(profile.len(), SPECTRUM_PROFILE_BINS);
+        // Bin di atas ~17.5 kHz (index >= 51 dari 64 untuk Nyquist 22.05 kHz) harus jauh di bawah -65 dB.
+        assert!(
+            profile.iter().skip(52).all(|&db| db < -65.0),
+            "expected high bins < -65 dB, got {:?}",
+            &profile[52..]
         );
     }
 }

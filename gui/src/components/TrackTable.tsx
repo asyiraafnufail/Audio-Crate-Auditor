@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { SpectrumChart } from "./SpectrumChart";
 import type { StatusFilter } from "./SummaryStrip";
 import {
   STATUS_LABEL,
@@ -6,6 +8,7 @@ import {
   formatCutoff,
   formatDuration,
   formatFileSize,
+  isFlaggedTrack,
 } from "../types";
 
 type SortKey = "file_name" | "quality_status" | "cutoff_hz" | "duration_secs";
@@ -14,10 +17,12 @@ interface TrackTableProps {
   tracks: TrackReport[];
   filter: StatusFilter;
   onFilterChange: (filter: StatusFilter) => void;
+  onActionError: (message: string) => void;
 }
 
 const FILTER_OPTIONS: { value: StatusFilter; label: string }[] = [
   { value: "ALL", label: "Semua" },
+  { value: "ISSUES", label: "Bermasalah" },
   { value: "TrueLossless", label: "True Lossless" },
   { value: "SuspectedUpscale", label: "Upscale" },
   { value: "LowQualityLossy", label: "Lossy Rendah" },
@@ -26,11 +31,22 @@ const FILTER_OPTIONS: { value: StatusFilter; label: string }[] = [
   { value: "MISSING_TAGS", label: "Tag Kosong" },
 ];
 
-export function TrackTable({ tracks, filter, onFilterChange }: TrackTableProps) {
+export function TrackTable({
+  tracks,
+  filter,
+  onFilterChange,
+  onActionError,
+}: TrackTableProps) {
   const [query, setQuery] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("file_name");
   const [sortAsc, setSortAsc] = useState(true);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+
+  const issuesCount = useMemo(
+    () => tracks.filter(isFlaggedTrack).length,
+    [tracks]
+  );
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -45,7 +61,9 @@ export function TrackTable({ tracks, filter, onFilterChange }: TrackTableProps) 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = tracks.filter((track) => {
-      if (filter === "MISSING_TAGS") {
+      if (filter === "ISSUES") {
+        if (!isFlaggedTrack(track)) return false;
+      } else if (filter === "MISSING_TAGS") {
         if (track.missing_tags.length === 0) return false;
       } else if (filter !== "ALL" && track.quality_status !== filter) {
         return false;
@@ -125,7 +143,7 @@ export function TrackTable({ tracks, filter, onFilterChange }: TrackTableProps) 
               className={`btn ${filter === opt.value ? "btn-active" : ""}`}
               onClick={() => onFilterChange(opt.value)}
             >
-              {opt.label}
+              {opt.value === "ISSUES" ? `${opt.label} (${issuesCount})` : opt.label}
             </button>
           ))}
         </div>
@@ -263,6 +281,41 @@ export function TrackTable({ tracks, filter, onFilterChange }: TrackTableProps) 
                 Tutup
               </button>
             </div>
+
+            <div className="detail-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  void invoke("reveal_in_explorer", {
+                    path: selectedTrack.path,
+                  }).catch((err) => onActionError(String(err)));
+                }}
+              >
+                Buka di Explorer
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(selectedTrack.path)
+                    .then(() => {
+                      setCopiedPath(selectedTrack.path);
+                      window.setTimeout(() => setCopiedPath(null), 1500);
+                    })
+                    .catch(() => onActionError("Gagal menyalin path ke clipboard."));
+                }}
+              >
+                {copiedPath === selectedTrack.path ? "Tersalin" : "Salin Path"}
+              </button>
+            </div>
+
+            <SpectrumChart
+              profile={selectedTrack.spectrum_profile}
+              sampleRateHz={selectedTrack.sample_rate_hz}
+              cutoffHz={selectedTrack.cutoff_hz}
+            />
 
             <dl className="detail-list">
               <dt>Status</dt>

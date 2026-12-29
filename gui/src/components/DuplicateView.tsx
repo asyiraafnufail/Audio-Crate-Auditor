@@ -1,10 +1,12 @@
+import { invoke } from "@tauri-apps/api/core";
 import type { DuplicateGroup } from "../types";
 
 interface DuplicateViewProps {
   groups: DuplicateGroup[];
+  onActionError: (message: string) => void;
 }
 
-export function DuplicateView({ groups }: DuplicateViewProps) {
+export function DuplicateView({ groups, onActionError }: DuplicateViewProps) {
   if (groups.length === 0) {
     return (
       <div className="empty-panel">
@@ -40,7 +42,20 @@ export function DuplicateView({ groups }: DuplicateViewProps) {
           </div>
           <ul className="dup-files">
             {group.files.map((file) => (
-              <li key={file}>{file}</li>
+              <li key={file} className="dup-file-row">
+                <span className="dup-file-path">{file}</span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    void invoke("reveal_in_explorer", { path: file }).catch(
+                      (err) => onActionError(String(err))
+                    );
+                  }}
+                >
+                  Buka di Explorer
+                </button>
+              </li>
             ))}
           </ul>
         </article>

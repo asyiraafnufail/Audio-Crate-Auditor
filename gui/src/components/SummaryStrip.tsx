@@ -1,6 +1,6 @@
 import type { AuditSummary, QualityStatus } from "../types";
 
-export type StatusFilter = "ALL" | QualityStatus | "MISSING_TAGS";
+export type StatusFilter = "ALL" | "ISSUES" | QualityStatus | "MISSING_TAGS";
 
 interface SummaryStripProps {
   summary: AuditSummary;
