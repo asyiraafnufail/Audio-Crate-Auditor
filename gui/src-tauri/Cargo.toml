@@ -1,6 +1,6 @@
 [package]
 name = "audio-crate-auditor-gui"
-version = "0.2.0"
+version = "1.0.0"
 edition = "2021"
 description = "Desktop GUI for Audio Crate Auditor built with Tauri v2."
 
