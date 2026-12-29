@@ -71,6 +71,11 @@ export interface Messages {
   tagsComplete: string;
   labelStatus: string;
   labelCutoff: string;
+  labelPeak: string;
+  labelClipping: string;
+  clippingBadge: string;
+  clippingClean: string;
+  clippedSamplesCount: (n: number) => string;
   labelArtist: string;
   labelTitle: string;
   labelBpmKey: string;
@@ -188,6 +193,11 @@ export const MESSAGES: Record<Locale, Messages> = {
     tagsComplete: "Complete",
     labelStatus: "Status",
     labelCutoff: "Cutoff",
+    labelPeak: "Peak",
+    labelClipping: "Clipping",
+    clippingBadge: "Clipping",
+    clippingClean: "Clean",
+    clippedSamplesCount: (n) => `${n.toLocaleString("en-US")} clipped`,
     labelArtist: "Artist",
     labelTitle: "Title",
     labelBpmKey: "BPM / Key",
@@ -305,6 +315,11 @@ export const MESSAGES: Record<Locale, Messages> = {
     tagsComplete: "Lengkap",
     labelStatus: "Status",
     labelCutoff: "Cutoff",
+    labelPeak: "Peak",
+    labelClipping: "Clipping",
+    clippingBadge: "Clipping",
+    clippingClean: "Aman",
+    clippedSamplesCount: (n) => `${n.toLocaleString("id-ID")} klip`,
     labelArtist: "Artist",
     labelTitle: "Title",
     labelBpmKey: "BPM / Key",

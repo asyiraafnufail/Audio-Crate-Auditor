@@ -260,6 +260,8 @@ mod tests {
             missing_tags: Vec::new(),
             cutoff_hz: Some(20000.0),
             spectrum_profile: Vec::new(),
+            peak_dbfs: Some(-0.5),
+            clipped_samples: 0,
             quality_status: QualityStatus::TrueLossless,
             is_lossless_format: true,
             duplicate_group_id: None,

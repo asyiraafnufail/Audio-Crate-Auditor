@@ -25,6 +25,7 @@ pub const SPECTRUM_PROFILE_BINS: usize = 64;
 const SPEC_FFT_SIZE: usize = 2048;
 const SPEC_MIN_DB: f32 = -120.0;
 const SPEC_MAX_DB: f32 = 0.0;
+const CLIP_SAMPLE_THRESHOLD: f32 = 0.9999;
 const FFT_SIZE: usize = 4096;
 const HOP_SIZE: usize = 2048;
 const SEGMENT_SECS: f64 = 5.0;
@@ -40,10 +41,34 @@ const SMOOTH_RADIUS: usize = 3;
 pub struct SpectralResult {
     pub cutoff_hz: Option<f32>,
     pub spectrum_profile: Vec<f32>,
+    pub peak_dbfs: Option<f32>,
+    pub clipped_samples: u64,
     pub sample_rate_hz: u32,
     pub duration_secs: Option<f64>,
     pub is_lossless_codec: bool,
     pub quality_status: QualityStatus,
+}
+
+fn update_peak_stats(samples: &[f32], max_abs: &mut f32, clipped: &mut u64) {
+    for &s in samples {
+        let a = s.abs();
+        if a.is_finite() {
+            if a > *max_abs {
+                *max_abs = a;
+            }
+            if a >= CLIP_SAMPLE_THRESHOLD {
+                *clipped += 1;
+            }
+        }
+    }
+}
+
+pub fn amplitude_to_dbfs(max_abs: f32) -> Option<f32> {
+    if max_abs > 1e-9 && max_abs.is_finite() {
+        Some(20.0 * max_abs.log10())
+    } else {
+        None
+    }
 }
 
 fn is_lossless_codec(codec: CodecType) -> bool {
@@ -239,6 +264,8 @@ fn append_mono_samples(
     decoded: symphonia::core::audio::AudioBufferRef<'_>,
     out: &mut Vec<f32>,
     max_samples: usize,
+    max_abs: &mut f32,
+    clipped: &mut u64,
 ) {
     let spec = *decoded.spec();
     let channels = spec.channels.count();
@@ -250,6 +277,9 @@ fn append_mono_samples(
     let mut sample_buf = SampleBuffer::<f32>::new(capacity, spec);
     sample_buf.copy_interleaved_ref(decoded);
     let interleaved = sample_buf.samples();
+
+    // Ukur peak & clipping pada sampel mentah per channel sebelum downmix ke mono.
+    update_peak_stats(interleaved, max_abs, clipped);
 
     if channels == 1 {
         let remaining = max_samples.saturating_sub(out.len());
@@ -272,6 +302,8 @@ fn decode_segment(
     decoder: &mut Box<dyn symphonia::core::codecs::Decoder>,
     track_id: u32,
     max_samples: usize,
+    max_abs: &mut f32,
+    clipped: &mut u64,
 ) -> Vec<f32> {
     let mut samples = Vec::with_capacity(max_samples.min(44_100 * 6));
 
@@ -293,7 +325,7 @@ fn decode_segment(
         }
 
         match decoder.decode(&packet) {
-            Ok(decoded) => append_mono_samples(decoded, &mut samples, max_samples),
+            Ok(decoded) => append_mono_samples(decoded, &mut samples, max_samples, max_abs, clipped),
             Err(SymphoniaError::DecodeError(_)) => continue,
             Err(SymphoniaError::IoError(ref err)) if err.kind() == ErrorKind::UnexpectedEof => {
                 break;
@@ -388,6 +420,8 @@ pub fn analyze_spectrum(
     let segment_samples = (sample_rate_hz as f64 * SEGMENT_SECS).round() as usize;
     let mut segments: Vec<Vec<f32>> = Vec::new();
     let mut seek_worked = false;
+    let mut max_abs = 0.0f32;
+    let mut clipped_samples = 0u64;
 
     if let Some(total_secs) = duration_secs {
         if total_secs >= 10.0 {
@@ -405,7 +439,14 @@ pub fn analyze_spectrum(
                 if seek_result.is_ok() {
                     seek_worked = true;
                     decoder.reset();
-                    let seg = decode_segment(&mut format, &mut decoder, track_id, segment_samples);
+                    let seg = decode_segment(
+                        &mut format,
+                        &mut decoder,
+                        track_id,
+                        segment_samples,
+                        &mut max_abs,
+                        &mut clipped_samples,
+                    );
                     if seg.len() >= FFT_SIZE {
                         segments.push(seg);
                     }
@@ -417,7 +458,14 @@ pub fn analyze_spectrum(
     // Fallback sequential untuk file pendek atau stream yang tidak mendukung seek (misal sebagian MP3 VBR).
     if segments.is_empty() && !seek_worked {
         let max_seq_samples = (sample_rate_hz as f64 * MAX_SEQUENTIAL_SECS).round() as usize;
-        let sequential = decode_segment(&mut format, &mut decoder, track_id, max_seq_samples);
+        let sequential = decode_segment(
+            &mut format,
+            &mut decoder,
+            track_id,
+            max_seq_samples,
+            &mut max_abs,
+            &mut clipped_samples,
+        );
         segments = pick_highest_energy_segments(&sequential, segment_samples, SAMPLE_POSITIONS.len());
     }
 
@@ -432,12 +480,15 @@ pub fn analyze_spectrum(
         None => (None, Vec::new()),
     };
 
+    let peak_dbfs = amplitude_to_dbfs(max_abs);
     let quality_status =
         classify_quality(cutoff_hz, sample_rate_hz, lossless, bitrate_kbps, min_cutoff_hz);
 
     Ok(SpectralResult {
         cutoff_hz,
         spectrum_profile,
+        peak_dbfs,
+        clipped_samples,
         sample_rate_hz,
         duration_secs,
         is_lossless_codec: lossless,
@@ -610,6 +661,8 @@ pub fn generate_spectrogram(
     let mut rolling: Vec<f32> = Vec::with_capacity(SPEC_FFT_SIZE * 2);
     let mut columns: Vec<Vec<f32>> = Vec::with_capacity(width.saturating_add(16));
     let mut total_frames_decoded: u64 = 0;
+    let mut full_max_abs = 0.0f32;
+    let mut full_clipped_samples = 0u64;
 
     loop {
         let packet = match format.next_packet() {
@@ -645,6 +698,7 @@ pub fn generate_spectrogram(
         let mut sample_buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
         sample_buf.copy_interleaved_ref(decoded);
         let interleaved = sample_buf.samples();
+        update_peak_stats(interleaved, &mut full_max_abs, &mut full_clipped_samples);
 
         if ch == 1 {
             total_frames_decoded += interleaved.len() as u64;
@@ -697,6 +751,8 @@ pub fn generate_spectrogram(
         bitrate_kbps,
         duration_secs,
         cutoff_hz: spectral_info.cutoff_hz,
+        peak_dbfs: amplitude_to_dbfs(full_max_abs).or(spectral_info.peak_dbfs),
+        clipped_samples: full_clipped_samples,
         quality_status: spectral_info.quality_status,
         is_lossless_codec: spectral_info.is_lossless_codec,
         width,
@@ -821,5 +877,22 @@ mod tests {
         // Baris atas (y = 0, Nyquist) harus 0 (gelap), baris bawah (y = height - 1, 0 Hz) harus 255 (terang).
         assert_eq!(pixels[0], 0);
         assert_eq!(pixels[(height - 1) * width], 255);
+    }
+
+    #[test]
+    fn measures_positive_peak_and_clipping() {
+        let mut max_abs = 0.0f32;
+        let mut clipped = 0u64;
+        update_peak_stats(&[0.5, -0.5, 1.0, -1.12], &mut max_abs, &mut clipped);
+        let db = amplitude_to_dbfs(max_abs).unwrap_or(-99.0);
+        assert!(db > 0.9 && db < 1.1, "expected ~+0.98 dBFS, got {db}");
+        assert_eq!(clipped, 2);
+
+        let mut clean_max = 0.0f32;
+        let mut clean_clipped = 0u64;
+        update_peak_stats(&[0.5, -0.5], &mut clean_max, &mut clean_clipped);
+        let clean_db = amplitude_to_dbfs(clean_max).unwrap_or(0.0);
+        assert!(clean_db < -5.9 && clean_db > -6.1, "expected ~-6 dBFS, got {clean_db}");
+        assert_eq!(clean_clipped, 0);
     }
 }

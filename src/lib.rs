@@ -53,28 +53,40 @@ pub fn audit_single_file(path: &Path, min_cutoff_hz: f32) -> TrackReport {
         }
     };
 
-    let (cutoff_hz, spectrum_profile, sample_rate_hz, duration_secs, is_lossless_format, quality_status) =
-        match spectral::analyze_spectrum(path, meta.bitrate_kbps, min_cutoff_hz) {
-            Ok(spec) => (
-                spec.cutoff_hz,
-                spec.spectrum_profile,
-                Some(spec.sample_rate_hz).or(meta.sample_rate_hz),
-                meta.duration_secs.or(spec.duration_secs),
-                spec.is_lossless_codec,
-                spec.quality_status,
-            ),
-            Err(err) => {
-                errors.push(format!("spectral: {err}"));
-                (
-                    None,
-                    Vec::new(),
-                    meta.sample_rate_hz,
-                    meta.duration_secs,
-                    extension_is_lossless(&extension),
-                    QualityStatus::Unreadable,
-                )
-            }
-        };
+    let (
+        cutoff_hz,
+        spectrum_profile,
+        peak_dbfs,
+        clipped_samples,
+        sample_rate_hz,
+        duration_secs,
+        is_lossless_format,
+        quality_status,
+    ) = match spectral::analyze_spectrum(path, meta.bitrate_kbps, min_cutoff_hz) {
+        Ok(spec) => (
+            spec.cutoff_hz,
+            spec.spectrum_profile,
+            spec.peak_dbfs,
+            spec.clipped_samples,
+            Some(spec.sample_rate_hz).or(meta.sample_rate_hz),
+            meta.duration_secs.or(spec.duration_secs),
+            spec.is_lossless_codec,
+            spec.quality_status,
+        ),
+        Err(err) => {
+            errors.push(format!("spectral: {err}"));
+            (
+                None,
+                Vec::new(),
+                None,
+                0,
+                meta.sample_rate_hz,
+                meta.duration_secs,
+                extension_is_lossless(&extension),
+                QualityStatus::Unreadable,
+            )
+        }
+    };
 
     let error = if errors.is_empty() {
         None
@@ -99,6 +111,8 @@ pub fn audit_single_file(path: &Path, min_cutoff_hz: f32) -> TrackReport {
         missing_tags: meta.missing_tags,
         cutoff_hz,
         spectrum_profile,
+        peak_dbfs,
+        clipped_samples,
         quality_status,
         is_lossless_format,
         duplicate_group_id: None,

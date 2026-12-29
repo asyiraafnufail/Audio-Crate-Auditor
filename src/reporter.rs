@@ -25,6 +25,8 @@ struct CsvTrackRow<'a> {
     duration_secs: Option<String>,
     missing_tags: String,
     cutoff_hz: Option<String>,
+    peak_dbfs: Option<String>,
+    clipped_samples: u64,
     quality_status: String,
     is_lossless_format: bool,
     duplicate_group_id: Option<usize>,
@@ -178,6 +180,10 @@ pub fn export_csv(tracks: &[TrackReport], out_path: &Path) -> Result<()> {
             duration_secs: track.duration_secs.map(|d| format!("{d:.2}")),
             missing_tags: track.missing_tags.join(";"),
             cutoff_hz: track.cutoff_hz.map(|hz| format!("{hz:.0}")),
+            peak_dbfs: track
+                .peak_dbfs
+                .map(|db| if db >= 0.0 { format!("+{db:.2}") } else { format!("{db:.2}") }),
+            clipped_samples: track.clipped_samples,
             quality_status: track.quality_status.to_string(),
             is_lossless_format: track.is_lossless_format,
             duplicate_group_id: track.duplicate_group_id,

@@ -24,6 +24,8 @@ export interface TrackReport {
   missing_tags: string[];
   cutoff_hz: number | null;
   spectrum_profile: number[];
+  peak_dbfs: number | null;
+  clipped_samples: number;
   quality_status: QualityStatus;
   is_lossless_format: boolean;
   duplicate_group_id: number | null;
@@ -72,6 +74,8 @@ export interface SpectrogramData {
   bitrate_kbps: number | null;
   duration_secs: number;
   cutoff_hz: number | null;
+  peak_dbfs: number | null;
+  clipped_samples: number;
   quality_status: QualityStatus;
   is_lossless_codec: boolean;
   width: number;
@@ -107,6 +111,19 @@ export function formatFileSize(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${bytes} B`;
+}
+
+export function formatPeakDbfs(db: number | null): string {
+  if (db === null || !Number.isFinite(db)) return "-";
+  const sign = db >= 0 ? "+" : "";
+  return `${sign}${db.toFixed(2)} dBFS`;
+}
+
+export function isClipping(
+  peakDbfs: number | null,
+  clippedSamples: number
+): boolean {
+  return (peakDbfs !== null && peakDbfs > 0.05) || clippedSamples >= 10;
 }
 
 export function isFlaggedTrack(track: TrackReport): boolean {

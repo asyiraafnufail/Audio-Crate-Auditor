@@ -5,6 +5,8 @@ import {
   type SpectrogramData,
   formatCutoff,
   formatDuration,
+  formatPeakDbfs,
+  isClipping,
 } from "../types";
 
 export type SpectrogramPalette = "classic" | "inferno" | "grayscale";
@@ -207,6 +209,11 @@ export function SpectrogramView({
             <span className={`status-tag status-${data.quality_status}`}>
               {t.statusLabels[data.quality_status]}
             </span>
+            {isClipping(data.peak_dbfs, data.clipped_samples) && (
+              <span className="status-tag status-Unreadable">
+                {t.clippingBadge}
+              </span>
+            )}
           </div>
           <div className="spec-actions">
             <button
@@ -249,6 +256,14 @@ export function SpectrogramView({
           <span className="cell-mono">
             {t.labelCutoff}: {formatCutoff(data.cutoff_hz)}
           </span>
+          <span className="cell-mono">
+            {t.labelPeak}: {formatPeakDbfs(data.peak_dbfs)}
+          </span>
+          {data.clipped_samples > 0 && (
+            <span className="cell-mono">
+              {t.clippedSamplesCount(data.clipped_samples)}
+            </span>
+          )}
         </div>
 
         <div className="spec-toolbar">

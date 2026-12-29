@@ -8,6 +8,8 @@ import {
   formatCutoff,
   formatDuration,
   formatFileSize,
+  formatPeakDbfs,
+  isClipping,
   isFlaggedTrack,
 } from "../types";
 
@@ -344,6 +346,25 @@ export function TrackTable({
               <dt>{t.labelCutoff}</dt>
               <dd className="cell-mono">
                 {formatCutoff(selectedTrack.cutoff_hz)}
+              </dd>
+
+              <dt>{t.labelPeak}</dt>
+              <dd className="cell-mono">
+                {formatPeakDbfs(selectedTrack.peak_dbfs)}
+              </dd>
+
+              <dt>{t.labelClipping}</dt>
+              <dd>
+                {isClipping(
+                  selectedTrack.peak_dbfs,
+                  selectedTrack.clipped_samples
+                ) ? (
+                  <span className="status-tag status-Unreadable">
+                    {t.clippedSamplesCount(selectedTrack.clipped_samples)}
+                  </span>
+                ) : (
+                  t.clippingClean
+                )}
               </dd>
 
               <dt>{t.labelArtist}</dt>
