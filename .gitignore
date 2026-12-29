@@ -4,6 +4,7 @@ audit_report.json
 gui/node_modules/
 gui/dist/
 gui/src-tauri/target/
+fix release/
 
 # AI / Agent files
 GEMINI.md
