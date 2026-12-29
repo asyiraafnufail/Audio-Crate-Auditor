@@ -63,6 +63,24 @@ export interface ScanProgress {
   file_name: string;
 }
 
+export interface SpectrogramData {
+  path: string;
+  file_name: string;
+  codec_name: string;
+  channels: number;
+  sample_rate_hz: number;
+  bitrate_kbps: number | null;
+  duration_secs: number;
+  cutoff_hz: number | null;
+  quality_status: QualityStatus;
+  is_lossless_codec: boolean;
+  width: number;
+  height: number;
+  min_db: number;
+  max_db: number;
+  pixels: number[];
+}
+
 export const STATUS_LABEL: Record<QualityStatus, string> = {
   TrueLossless: "True Lossless",
   SuspectedUpscale: "Suspected Upscale",

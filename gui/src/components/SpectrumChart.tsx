@@ -1,7 +1,10 @@
+import type { Messages } from "../i18n";
+
 interface SpectrumChartProps {
   profile: number[];
   sampleRateHz: number | null;
   cutoffHz: number | null;
+  t: Messages;
 }
 
 const WIDTH = 308;
@@ -17,11 +20,12 @@ export function SpectrumChart({
   profile,
   sampleRateHz,
   cutoffHz,
+  t,
 }: SpectrumChartProps) {
   if (!profile || profile.length < 2) {
     return (
       <div className="spectrum-box spectrum-empty">
-        Grafik spektrum tidak tersedia untuk file ini.
+        {t.spectrumUnavailable}
       </div>
     );
   }
@@ -60,7 +64,7 @@ export function SpectrumChart({
   return (
     <div className="spectrum-box">
       <div className="spectrum-title">
-        <span>Kurva Spektrum (dB relatif)</span>
+        <span>{t.spectrumTitle}</span>
         {cutoffHz !== null && (
           <span className="cell-mono">{Math.round(cutoffHz)} Hz</span>
         )}

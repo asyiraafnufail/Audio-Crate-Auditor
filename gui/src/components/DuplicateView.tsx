@@ -1,20 +1,19 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Messages } from "../i18n";
 import type { DuplicateGroup } from "../types";
 
 interface DuplicateViewProps {
   groups: DuplicateGroup[];
+  t: Messages;
   onActionError: (message: string) => void;
 }
 
-export function DuplicateView({ groups, onActionError }: DuplicateViewProps) {
+export function DuplicateView({ groups, t, onActionError }: DuplicateViewProps) {
   if (groups.length === 0) {
     return (
       <div className="empty-panel">
-        <h2>Tidak ada duplikat ditemukan</h2>
-        <p>
-          Semua file yang dipindai memiliki hash BLAKE3 unik dan tidak ada
-          kecocokan nama/tag dengan durasi berdekatan.
-        </p>
+        <h2>{t.dupEmptyTitle}</h2>
+        <p>{t.dupEmptyDesc}</p>
       </div>
     );
   }
@@ -31,9 +30,9 @@ export function DuplicateView({ groups, onActionError }: DuplicateViewProps) {
                   : "status-SuspectedUpscale"
               }`}
             >
-              {group.kind === "Exact" ? "Exact (BLAKE3)" : "Probable"}
+              {group.kind === "Exact" ? t.dupExact : t.dupProbable}
             </span>
-            <strong>Grup {group.group_id}</strong>
+            <strong>{t.dupGroup(group.group_id)}</strong>
             <span className="dup-key">
               {group.kind === "Exact"
                 ? `${group.match_key.slice(0, 16)}...`
@@ -53,7 +52,7 @@ export function DuplicateView({ groups, onActionError }: DuplicateViewProps) {
                     );
                   }}
                 >
-                  Buka di Explorer
+                  {t.revealExplorer}
                 </button>
               </li>
             ))}

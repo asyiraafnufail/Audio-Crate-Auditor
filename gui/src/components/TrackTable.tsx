@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import type { Messages } from "../i18n";
 import { SpectrumChart } from "./SpectrumChart";
 import type { StatusFilter } from "./SummaryStrip";
 import {
-  STATUS_LABEL,
   type TrackReport,
   formatCutoff,
   formatDuration,
@@ -16,25 +16,18 @@ type SortKey = "file_name" | "quality_status" | "cutoff_hz" | "duration_secs";
 interface TrackTableProps {
   tracks: TrackReport[];
   filter: StatusFilter;
+  t: Messages;
   onFilterChange: (filter: StatusFilter) => void;
+  onOpenSpectrogram: (path: string) => void;
   onActionError: (message: string) => void;
 }
-
-const FILTER_OPTIONS: { value: StatusFilter; label: string }[] = [
-  { value: "ALL", label: "Semua" },
-  { value: "ISSUES", label: "Bermasalah" },
-  { value: "TrueLossless", label: "True Lossless" },
-  { value: "SuspectedUpscale", label: "Upscale" },
-  { value: "LowQualityLossy", label: "Lossy Rendah" },
-  { value: "LossyOk", label: "Lossy OK" },
-  { value: "Unreadable", label: "Unreadable" },
-  { value: "MISSING_TAGS", label: "Tag Kosong" },
-];
 
 export function TrackTable({
   tracks,
   filter,
+  t,
   onFilterChange,
+  onOpenSpectrogram,
   onActionError,
 }: TrackTableProps) {
   const [query, setQuery] = useState("");
@@ -42,6 +35,17 @@ export function TrackTable({
   const [sortAsc, setSortAsc] = useState(true);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+
+  const filterOptions: { value: StatusFilter; label: string }[] = [
+    { value: "ALL", label: t.filterAll },
+    { value: "ISSUES", label: t.filterIssues },
+    { value: "TrueLossless", label: t.filterTrueLossless },
+    { value: "SuspectedUpscale", label: t.filterUpscale },
+    { value: "LowQualityLossy", label: t.filterLowLossy },
+    { value: "LossyOk", label: t.filterLossyOk },
+    { value: "Unreadable", label: t.filterUnreadable },
+    { value: "MISSING_TAGS", label: t.filterMissingTags },
+  ];
 
   const issuesCount = useMemo(
     () => tracks.filter(isFlaggedTrack).length,
@@ -75,14 +79,14 @@ export function TrackTable({
         track.artist ?? "",
         track.title ?? "",
         track.missing_tags.join(" "),
-        STATUS_LABEL[track.quality_status],
+        t.statusLabels[track.quality_status],
       ]
         .join(" ")
         .toLowerCase();
       return haystack.includes(q);
     });
 
-    const sorted = [...list].sort((a, b) => {
+    return [...list].sort((a, b) => {
       let cmp = 0;
       switch (sortKey) {
         case "file_name":
@@ -100,12 +104,10 @@ export function TrackTable({
       }
       return sortAsc ? cmp : -cmp;
     });
-
-    return sorted;
-  }, [tracks, filter, query, sortKey, sortAsc]);
+  }, [tracks, filter, query, sortKey, sortAsc, t.statusLabels]);
 
   const selectedTrack = useMemo(
-    () => tracks.find((t) => t.path === selectedPath) ?? null,
+    () => tracks.find((tr) => tr.path === selectedPath) ?? null,
     [tracks, selectedPath]
   );
 
@@ -129,14 +131,14 @@ export function TrackTable({
         <input
           type="search"
           className="input search-input"
-          placeholder="Cari nama file, artist, title, atau tag kosong..."
-          aria-label="Cari track"
+          placeholder={t.searchPlaceholder}
+          aria-label={t.searchAria}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
 
-        <div className="filter-buttons" role="group" aria-label="Filter status">
-          {FILTER_OPTIONS.map((opt) => (
+        <div className="filter-buttons" role="group" aria-label="Status filters">
+          {filterOptions.map((opt) => (
             <button
               key={opt.value}
               type="button"
@@ -160,7 +162,8 @@ export function TrackTable({
                     className="sort-btn"
                     onClick={() => toggleSort("file_name")}
                   >
-                    File{sortIndicator("file_name")}
+                    {t.colFile}
+                    {sortIndicator("file_name")}
                   </button>
                 </th>
                 <th>
@@ -169,7 +172,8 @@ export function TrackTable({
                     className="sort-btn"
                     onClick={() => toggleSort("quality_status")}
                   >
-                    Status{sortIndicator("quality_status")}
+                    {t.colStatus}
+                    {sortIndicator("quality_status")}
                   </button>
                 </th>
                 <th>
@@ -178,27 +182,29 @@ export function TrackTable({
                     className="sort-btn"
                     onClick={() => toggleSort("cutoff_hz")}
                   >
-                    Cutoff{sortIndicator("cutoff_hz")}
+                    {t.colCutoff}
+                    {sortIndicator("cutoff_hz")}
                   </button>
                 </th>
-                <th>Format</th>
+                <th>{t.colFormat}</th>
                 <th>
                   <button
                     type="button"
                     className="sort-btn"
                     onClick={() => toggleSort("duration_secs")}
                   >
-                    Durasi{sortIndicator("duration_secs")}
+                    {t.colDuration}
+                    {sortIndicator("duration_secs")}
                   </button>
                 </th>
-                <th>Tag Kosong</th>
+                <th>{t.colMissingTags}</th>
               </tr>
             </thead>
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="table-empty">
-                    Tidak ada track yang cocok dengan filter saat ini.{" "}
+                    {t.noFilterMatch}{" "}
                     <button
                       type="button"
                       className="btn"
@@ -207,7 +213,7 @@ export function TrackTable({
                         onFilterChange("ALL");
                       }}
                     >
-                      Reset Filter
+                      {t.resetFilter}
                     </button>
                   </td>
                 </tr>
@@ -240,7 +246,7 @@ export function TrackTable({
                         <span
                           className={`status-tag status-${track.quality_status}`}
                         >
-                          {STATUS_LABEL[track.quality_status]}
+                          {t.statusLabels[track.quality_status]}
                         </span>
                       </td>
                       <td className="cell-mono">
@@ -269,16 +275,16 @@ export function TrackTable({
         </div>
 
         {selectedTrack && (
-          <aside className="detail-panel" aria-label="Detail track">
+          <aside className="detail-panel" aria-label={t.detailAria}>
             <div className="detail-header">
               <h3>{selectedTrack.file_name}</h3>
               <button
                 type="button"
                 className="btn"
                 onClick={() => setSelectedPath(null)}
-                aria-label="Tutup panel detail"
+                aria-label={t.closeDetailAria}
               >
-                Tutup
+                {t.close}
               </button>
             </div>
 
@@ -286,13 +292,20 @@ export function TrackTable({
               <button
                 type="button"
                 className="btn btn-primary"
+                onClick={() => onOpenSpectrogram(selectedTrack.path)}
+              >
+                {t.openInSpectrogram}
+              </button>
+              <button
+                type="button"
+                className="btn"
                 onClick={() => {
                   void invoke("reveal_in_explorer", {
                     path: selectedTrack.path,
                   }).catch((err) => onActionError(String(err)));
                 }}
               >
-                Buka di Explorer
+                {t.revealExplorer}
               </button>
               <button
                 type="button"
@@ -304,10 +317,10 @@ export function TrackTable({
                       setCopiedPath(selectedTrack.path);
                       window.setTimeout(() => setCopiedPath(null), 1500);
                     })
-                    .catch(() => onActionError("Gagal menyalin path ke clipboard."));
+                    .catch(() => onActionError(t.copyFailed));
                 }}
               >
-                {copiedPath === selectedTrack.path ? "Tersalin" : "Salin Path"}
+                {copiedPath === selectedTrack.path ? t.copied : t.copyPath}
               </button>
             </div>
 
@@ -315,69 +328,70 @@ export function TrackTable({
               profile={selectedTrack.spectrum_profile}
               sampleRateHz={selectedTrack.sample_rate_hz}
               cutoffHz={selectedTrack.cutoff_hz}
+              t={t}
             />
 
             <dl className="detail-list">
-              <dt>Status</dt>
+              <dt>{t.labelStatus}</dt>
               <dd>
                 <span
                   className={`status-tag status-${selectedTrack.quality_status}`}
                 >
-                  {STATUS_LABEL[selectedTrack.quality_status]}
+                  {t.statusLabels[selectedTrack.quality_status]}
                 </span>
               </dd>
 
-              <dt>Cutoff</dt>
+              <dt>{t.labelCutoff}</dt>
               <dd className="cell-mono">
                 {formatCutoff(selectedTrack.cutoff_hz)}
               </dd>
 
-              <dt>Artist</dt>
+              <dt>{t.labelArtist}</dt>
               <dd>{selectedTrack.artist ?? "-"}</dd>
 
-              <dt>Title</dt>
+              <dt>{t.labelTitle}</dt>
               <dd>{selectedTrack.title ?? "-"}</dd>
 
-              <dt>BPM / Key</dt>
+              <dt>{t.labelBpmKey}</dt>
               <dd className="cell-mono">
                 {selectedTrack.bpm ?? "-"} / {selectedTrack.initial_key ?? "-"}
               </dd>
 
-              <dt>Artwork</dt>
-              <dd>{selectedTrack.has_artwork ? "Ada" : "Tidak ada"}</dd>
+              <dt>{t.labelArtwork}</dt>
+              <dd>{selectedTrack.has_artwork ? t.artworkPresent : t.artworkMissing}</dd>
 
-              <dt>Bitrate</dt>
+              <dt>{t.labelBitrate}</dt>
               <dd className="cell-mono">
                 {selectedTrack.bitrate_kbps
                   ? `${selectedTrack.bitrate_kbps} kbps`
                   : "-"}
               </dd>
 
-              <dt>Sample Rate</dt>
+              <dt>{t.labelSampleRate}</dt>
               <dd className="cell-mono">
                 {selectedTrack.sample_rate_hz
                   ? `${selectedTrack.sample_rate_hz} Hz`
                   : "-"}
               </dd>
 
-              <dt>Durasi</dt>
+              <dt>{t.labelDuration}</dt>
               <dd className="cell-mono">
                 {formatDuration(selectedTrack.duration_secs)}
               </dd>
 
-              <dt>Ukuran</dt>
+              <dt>{t.labelSize}</dt>
               <dd className="cell-mono">
                 {formatFileSize(selectedTrack.file_size_bytes)}
               </dd>
 
-              <dt>Tag Kosong</dt>
+              <dt>{t.labelMissingTags}</dt>
               <dd>
                 {selectedTrack.missing_tags.length > 0
                   ? selectedTrack.missing_tags.join(", ")
-                  : "Lengkap"}
+                  : t.tagsComplete}
               </dd>
 
-              <dt>Grup Duplikat</dt>
+              <dt>{t.labelDuplicateGroup}</dt>
               <dd className="cell-mono">
                 {selectedTrack.duplicate_group_id ?? "-"}
               </dd>
@@ -389,7 +403,7 @@ export function TrackTable({
                   : "-"}
               </dd>
 
-              <dt>Lokasi</dt>
+              <dt>{t.labelLocation}</dt>
               <dd className="cell-mono">{selectedTrack.path}</dd>
             </dl>
 
