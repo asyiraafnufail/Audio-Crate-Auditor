@@ -1,0 +1,478 @@
+use std::f32::consts::PI;
+use std::fs::File;
+use std::io::ErrorKind;
+use std::path::Path;
+
+use anyhow::{anyhow, Context, Result};
+use rustfft::num_complex::Complex;
+use rustfft::FftPlanner;
+use symphonia::core::audio::SampleBuffer;
+use symphonia::core::codecs::{
+    CodecType, DecoderOptions, CODEC_TYPE_ALAC, CODEC_TYPE_FLAC, CODEC_TYPE_NULL,
+};
+use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo};
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::probe::Hint;
+use symphonia::core::units::Time;
+
+use crate::models::QualityStatus;
+
+pub const DEFAULT_MIN_CUTOFF_HZ: f32 = 19_000.0;
+const FFT_SIZE: usize = 4096;
+const HOP_SIZE: usize = 2048;
+const SEGMENT_SECS: f64 = 5.0;
+const SAMPLE_POSITIONS: [f64; 4] = [0.20, 0.40, 0.60, 0.80];
+const MAX_SEQUENTIAL_SECS: f64 = 90.0;
+const SILENCE_RMS_THRESHOLD: f32 = 1e-5;
+const CUTOFF_DB_THRESHOLD: f32 = -65.0;
+const LOSSY_LOW_CUTOFF_HZ: f32 = 15_000.0;
+const LOSSY_LOW_BITRATE_KBPS: u32 = 192;
+const SMOOTH_RADIUS: usize = 3;
+
+#[derive(Debug, Clone)]
+pub struct SpectralResult {
+    pub cutoff_hz: Option<f32>,
+    pub sample_rate_hz: u32,
+    pub is_lossless_codec: bool,
+    pub quality_status: QualityStatus,
+}
+
+fn is_lossless_codec(codec: CodecType) -> bool {
+    if codec == CODEC_TYPE_FLAC || codec == CODEC_TYPE_ALAC {
+        return true;
+    }
+
+    if let Some(desc) = symphonia::default::get_codecs().get_codec(codec) {
+        let name = desc.short_name.to_ascii_lowercase();
+        if name.starts_with("pcm_") || name == "flac" || name == "alac" {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn hann_window(size: usize) -> Vec<f32> {
+    if size <= 1 {
+        return vec![1.0; size];
+    }
+    let denom = (size - 1) as f32;
+    (0..size)
+        .map(|i| 0.5 * (1.0 - (2.0 * PI * i as f32 / denom).cos()))
+        .collect()
+}
+
+fn compute_rms(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let sum_sq: f32 = samples.iter().map(|s| s * s).sum();
+    (sum_sq / samples.len() as f32).sqrt()
+}
+
+pub fn estimate_cutoff_hz(samples: &[f32], sample_rate: u32) -> Option<f32> {
+    if sample_rate == 0 || samples.len() < FFT_SIZE {
+        return None;
+    }
+
+    let window = hann_window(FFT_SIZE);
+    let mut planner = FftPlanner::<f32>::new();
+    let fft = planner.plan_fft_forward(FFT_SIZE);
+
+    let num_bins = FFT_SIZE / 2 + 1;
+    let mut avg_power = vec![0.0f64; num_bins];
+    let mut active_frames = 0usize;
+    let mut fft_buf = vec![Complex::new(0.0f32, 0.0f32); FFT_SIZE];
+
+    let mut offset = 0usize;
+    while offset + FFT_SIZE <= samples.len() {
+        let frame = &samples[offset..offset + FFT_SIZE];
+        let rms = compute_rms(frame);
+        if rms >= SILENCE_RMS_THRESHOLD {
+            for (dst, (&s, &w)) in fft_buf.iter_mut().zip(frame.iter().zip(window.iter())) {
+                *dst = Complex::new(s * w, 0.0);
+            }
+
+            fft.process(&mut fft_buf);
+
+            for (dst, bin) in avg_power.iter_mut().zip(fft_buf.iter().take(num_bins)) {
+                let power = (bin.re * bin.re + bin.im * bin.im) as f64;
+                *dst += power;
+            }
+            active_frames += 1;
+        }
+        offset += HOP_SIZE;
+    }
+
+    if active_frames == 0 {
+        return None;
+    }
+
+    let inv_frames = 1.0 / active_frames as f64;
+    for p in &mut avg_power {
+        *p *= inv_frames;
+    }
+
+    let nyquist = sample_rate as f32 * 0.5;
+    let bin_hz = sample_rate as f32 / FFT_SIZE as f32;
+
+    let mid_lo = (200.0 / bin_hz).floor().max(1.0) as usize;
+    let mid_hi = ((10_000.0f32.min(nyquist * 0.8)) / bin_hz)
+        .ceil()
+        .min((num_bins - 1) as f32) as usize;
+
+    let reference_power = avg_power
+        .get(mid_lo..=mid_hi)
+        .and_then(|slice| slice.iter().copied().reduce(f64::max))
+        .unwrap_or(0.0);
+
+    let ref_power = if reference_power > 0.0 {
+        reference_power
+    } else {
+        avg_power
+            .iter()
+            .skip(1)
+            .copied()
+            .reduce(f64::max)
+            .unwrap_or(0.0)
+    };
+
+    if ref_power <= 1e-18 {
+        return None;
+    }
+
+    let db_spectrum: Vec<f32> = avg_power
+        .iter()
+        .map(|&p| {
+            let ratio = (p / ref_power).max(1e-12);
+            (10.0 * ratio.log10()) as f32
+        })
+        .collect();
+
+    let scan_lo = (1_000.0 / bin_hz).floor().max(1.0) as usize;
+    let scan_hi = ((nyquist * 0.96) / bin_hz)
+        .floor()
+        .min((num_bins - 1) as f32) as usize;
+
+    if scan_hi <= scan_lo {
+        return None;
+    }
+
+    for i in (scan_lo..=scan_hi).rev() {
+        let win_start = i.saturating_sub(SMOOTH_RADIUS);
+        let win_end = (i + SMOOTH_RADIUS).min(num_bins - 1);
+        let count = (win_end - win_start + 1) as f32;
+        let smoothed: f32 = db_spectrum[win_start..=win_end].iter().sum::<f32>() / count;
+
+        if smoothed >= CUTOFF_DB_THRESHOLD {
+            return Some((i as f32 * bin_hz).min(nyquist));
+        }
+    }
+
+    Some(scan_lo as f32 * bin_hz)
+}
+
+pub fn classify_quality(
+    cutoff_hz: Option<f32>,
+    sample_rate_hz: u32,
+    is_lossless: bool,
+    bitrate_kbps: Option<u32>,
+    min_cutoff_hz: f32,
+) -> QualityStatus {
+    let Some(cutoff) = cutoff_hz else {
+        return QualityStatus::Unreadable;
+    };
+
+    if is_lossless {
+        let nyquist = sample_rate_hz as f32 * 0.5;
+        let effective_threshold = min_cutoff_hz.min(nyquist * 0.90);
+        if cutoff >= effective_threshold {
+            QualityStatus::TrueLossless
+        } else {
+            QualityStatus::SuspectedUpscale
+        }
+    } else if cutoff < LOSSY_LOW_CUTOFF_HZ
+        || bitrate_kbps.is_some_and(|b| b < LOSSY_LOW_BITRATE_KBPS)
+    {
+        QualityStatus::LowQualityLossy
+    } else {
+        QualityStatus::LossyOk
+    }
+}
+
+fn append_mono_samples(
+    decoded: symphonia::core::audio::AudioBufferRef<'_>,
+    out: &mut Vec<f32>,
+    max_samples: usize,
+) {
+    let spec = *decoded.spec();
+    let channels = spec.channels.count();
+    if channels == 0 {
+        return;
+    }
+
+    let capacity = decoded.capacity() as u64;
+    let mut sample_buf = SampleBuffer::<f32>::new(capacity, spec);
+    sample_buf.copy_interleaved_ref(decoded);
+    let interleaved = sample_buf.samples();
+
+    if channels == 1 {
+        let remaining = max_samples.saturating_sub(out.len());
+        let take = remaining.min(interleaved.len());
+        out.extend_from_slice(&interleaved[..take]);
+    } else {
+        let inv_ch = 1.0 / channels as f32;
+        for frame in interleaved.chunks_exact(channels) {
+            if out.len() >= max_samples {
+                break;
+            }
+            let sum: f32 = frame.iter().sum();
+            out.push(sum * inv_ch);
+        }
+    }
+}
+
+fn decode_segment(
+    format: &mut Box<dyn symphonia::core::formats::FormatReader>,
+    decoder: &mut Box<dyn symphonia::core::codecs::Decoder>,
+    track_id: u32,
+    max_samples: usize,
+) -> Vec<f32> {
+    let mut samples = Vec::with_capacity(max_samples.min(44_100 * 6));
+
+    while samples.len() < max_samples {
+        let packet = match format.next_packet() {
+            Ok(p) => p,
+            Err(SymphoniaError::IoError(ref err)) if err.kind() == ErrorKind::UnexpectedEof => {
+                break;
+            }
+            Err(SymphoniaError::ResetRequired) => {
+                decoder.reset();
+                continue;
+            }
+            Err(_) => break,
+        };
+
+        if packet.track_id() != track_id {
+            continue;
+        }
+
+        match decoder.decode(&packet) {
+            Ok(decoded) => append_mono_samples(decoded, &mut samples, max_samples),
+            Err(SymphoniaError::DecodeError(_)) => continue,
+            Err(SymphoniaError::IoError(ref err)) if err.kind() == ErrorKind::UnexpectedEof => {
+                break;
+            }
+            Err(_) => break,
+        }
+    }
+
+    samples
+}
+
+fn pick_highest_energy_segments(
+    samples: &[f32],
+    window_len: usize,
+    max_windows: usize,
+) -> Vec<Vec<f32>> {
+    if samples.len() < FFT_SIZE || window_len == 0 {
+        return Vec::new();
+    }
+
+    let mut ranked: Vec<(f32, usize, usize)> = Vec::new();
+    let mut start = 0usize;
+    while start < samples.len() {
+        let end = (start + window_len).min(samples.len());
+        if end - start >= FFT_SIZE {
+            let rms = compute_rms(&samples[start..end]);
+            ranked.push((rms, start, end));
+        }
+        start = end;
+    }
+
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    ranked
+        .into_iter()
+        .take(max_windows)
+        .map(|(_, s, e)| samples[s..e].to_vec())
+        .collect()
+}
+
+pub fn analyze_spectrum(
+    path: &Path,
+    bitrate_kbps: Option<u32>,
+    min_cutoff_hz: f32,
+) -> Result<SpectralResult> {
+    let file = File::open(path)
+        .with_context(|| format!("Gagal membuka file audio: {}", path.display()))?;
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+
+    let mut hint = Hint::new();
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+
+    let probed = symphonia::default::get_probe()
+        .format(
+            &hint,
+            mss,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .with_context(|| format!("Format audio tidak dikenali: {}", path.display()))?;
+
+    let mut format = probed.format;
+
+    let track = format
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .ok_or_else(|| anyhow!("Tidak ada audio track di {}", path.display()))?;
+
+    let track_id = track.id;
+    let codec = track.codec_params.codec;
+    let sample_rate_hz = track
+        .codec_params
+        .sample_rate
+        .ok_or_else(|| anyhow!("Sample rate tidak tersedia di {}", path.display()))?;
+
+    let duration_secs = match (track.codec_params.n_frames, track.codec_params.time_base) {
+        (Some(n_frames), Some(tb)) => {
+            let t = tb.calc_time(n_frames);
+            Some(t.seconds as f64 + t.frac)
+        }
+        (Some(n_frames), None) => Some(n_frames as f64 / sample_rate_hz as f64),
+        _ => None,
+    };
+
+    let lossless = is_lossless_codec(codec);
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&track.codec_params, &DecoderOptions::default())
+        .with_context(|| format!("Gagal inisialisasi decoder: {}", path.display()))?;
+
+    let segment_samples = (sample_rate_hz as f64 * SEGMENT_SECS).round() as usize;
+    let mut segments: Vec<Vec<f32>> = Vec::new();
+    let mut seek_worked = false;
+
+    if let Some(total_secs) = duration_secs {
+        if total_secs >= 10.0 {
+            for pos in SAMPLE_POSITIONS {
+                let target = total_secs * pos;
+                let seek_time = Time::from(target);
+                let seek_result = format.seek(
+                    SeekMode::Coarse,
+                    SeekTo::Time {
+                        time: seek_time,
+                        track_id: Some(track_id),
+                    },
+                );
+
+                if seek_result.is_ok() {
+                    seek_worked = true;
+                    decoder.reset();
+                    let seg = decode_segment(&mut format, &mut decoder, track_id, segment_samples);
+                    if seg.len() >= FFT_SIZE {
+                        segments.push(seg);
+                    }
+                }
+            }
+        }
+    }
+
+    // Fallback sequential untuk file pendek atau stream yang tidak mendukung seek (misal sebagian MP3 VBR).
+    if segments.is_empty() && !seek_worked {
+        let max_seq_samples = (sample_rate_hz as f64 * MAX_SEQUENTIAL_SECS).round() as usize;
+        let sequential = decode_segment(&mut format, &mut decoder, track_id, max_seq_samples);
+        segments = pick_highest_energy_segments(&sequential, segment_samples, SAMPLE_POSITIONS.len());
+    }
+
+    // Gunakan nilai cutoff tertinggi antar segmen aktif agar intro/breakdown pelan tidak memicu false positive.
+    let cutoff_hz = segments
+        .iter()
+        .filter_map(|seg| estimate_cutoff_hz(seg, sample_rate_hz))
+        .reduce(f32::max);
+
+    let quality_status =
+        classify_quality(cutoff_hz, sample_rate_hz, lossless, bitrate_kbps, min_cutoff_hz);
+
+    Ok(SpectralResult {
+        cutoff_hz,
+        sample_rate_hz,
+        is_lossless_codec: lossless,
+        quality_status,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn generate_multitone(sample_rate: u32, duration_secs: f32, max_freq_hz: f32) -> Vec<f32> {
+        let total_samples = (sample_rate as f32 * duration_secs) as usize;
+        let mut samples = vec![0.0f32; total_samples];
+
+        let freqs: Vec<f64> = (1..=80)
+            .map(|i| 250.0 + (i as f64 / 80.0) * (max_freq_hz as f64 - 250.0))
+            .collect();
+        let amp = 0.8f64 / freqs.len() as f64;
+        let two_pi = 2.0 * std::f64::consts::PI;
+
+        for (n, s) in samples.iter_mut().enumerate() {
+            let t = n as f64 / sample_rate as f64;
+            let mut val = 0.0f64;
+            for (k, &f) in freqs.iter().enumerate() {
+                let phase = (k as f64) * 1.37;
+                val += (two_pi * f * t + phase).sin();
+            }
+            *s = (val * amp) as f32;
+        }
+
+        samples
+    }
+
+    #[test]
+    fn detects_broadband_signal_as_true_lossless() {
+        let sr = 44_100;
+        let signal = generate_multitone(sr, 2.0, 20_500.0);
+        let cutoff = estimate_cutoff_hz(&signal, sr);
+        assert!(cutoff.is_some());
+        let cutoff_hz = cutoff.unwrap_or(0.0);
+        assert!(
+            cutoff_hz >= 19_000.0,
+            "expected cutoff >= 19000 Hz, got {cutoff_hz}"
+        );
+        assert_eq!(
+            classify_quality(Some(cutoff_hz), sr, true, None, DEFAULT_MIN_CUTOFF_HZ),
+            QualityStatus::TrueLossless
+        );
+    }
+
+    #[test]
+    fn detects_band_limited_signal_as_suspected_upscale() {
+        let sr = 44_100;
+        let signal = generate_multitone(sr, 2.0, 15_500.0);
+        let cutoff = estimate_cutoff_hz(&signal, sr);
+        assert!(cutoff.is_some());
+        let cutoff_hz = cutoff.unwrap_or(0.0);
+        assert!(
+            (15_000.0..=16_500.0).contains(&cutoff_hz),
+            "expected cutoff near 15.5 kHz, got {cutoff_hz}"
+        );
+        assert_eq!(
+            classify_quality(Some(cutoff_hz), sr, true, None, DEFAULT_MIN_CUTOFF_HZ),
+            QualityStatus::SuspectedUpscale
+        );
+    }
+
+    #[test]
+    fn handles_silence_without_panic() {
+        let silence = vec![0.0f32; 44_100];
+        assert_eq!(estimate_cutoff_hz(&silence, 44_100), None);
+        assert_eq!(
+            classify_quality(None, 44_100, true, None, DEFAULT_MIN_CUTOFF_HZ),
+            QualityStatus::Unreadable
+        );
+    }
+}
