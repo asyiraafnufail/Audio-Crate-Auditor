@@ -2,7 +2,18 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::probe::Probe;
 use lofty::tag::{Accessor, ItemKey};
+
+pub fn all_missing_tags() -> Vec<String> {
+    vec![
+        "artist".to_string(),
+        "title".to_string(),
+        "bpm".to_string(),
+        "key".to_string(),
+        "artwork".to_string(),
+    ]
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct TrackMetadata {
@@ -29,7 +40,11 @@ fn clean_opt(value: Option<String>) -> Option<String> {
 }
 
 pub fn extract_metadata(path: &Path) -> Result<TrackMetadata> {
-    let tagged_file = lofty::read_from_path(path)
+    let tagged_file = Probe::open(path)
+        .with_context(|| format!("Gagal membuka file metadata: {}", path.display()))?
+        .guess_file_type()
+        .with_context(|| format!("Gagal mendeteksi tipe file audio: {}", path.display()))?
+        .read()
         .with_context(|| format!("Gagal membaca metadata: {}", path.display()))?;
 
     let properties = tagged_file.properties();

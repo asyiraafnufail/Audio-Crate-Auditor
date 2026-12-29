@@ -89,15 +89,19 @@ fn audit_single_file(path: &Path, min_cutoff_hz: f32) -> TrackReport {
         Ok(m) => m,
         Err(err) => {
             errors.push(format!("metadata: {err}"));
-            metadata::TrackMetadata::default()
+            metadata::TrackMetadata {
+                missing_tags: metadata::all_missing_tags(),
+                ..metadata::TrackMetadata::default()
+            }
         }
     };
 
-    let (cutoff_hz, sample_rate_hz, is_lossless_format, quality_status) =
+    let (cutoff_hz, sample_rate_hz, duration_secs, is_lossless_format, quality_status) =
         match spectral::analyze_spectrum(path, meta.bitrate_kbps, min_cutoff_hz) {
             Ok(spec) => (
                 spec.cutoff_hz,
                 Some(spec.sample_rate_hz).or(meta.sample_rate_hz),
+                meta.duration_secs.or(spec.duration_secs),
                 spec.is_lossless_codec,
                 spec.quality_status,
             ),
@@ -106,6 +110,7 @@ fn audit_single_file(path: &Path, min_cutoff_hz: f32) -> TrackReport {
                 (
                     None,
                     meta.sample_rate_hz,
+                    meta.duration_secs,
                     extension_is_lossless(&extension),
                     QualityStatus::Unreadable,
                 )
@@ -131,7 +136,7 @@ fn audit_single_file(path: &Path, min_cutoff_hz: f32) -> TrackReport {
         has_artwork: meta.has_artwork,
         bitrate_kbps: meta.bitrate_kbps,
         sample_rate_hz,
-        duration_secs: meta.duration_secs,
+        duration_secs,
         missing_tags: meta.missing_tags,
         cutoff_hz,
         quality_status,

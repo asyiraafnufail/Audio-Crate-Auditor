@@ -87,6 +87,7 @@ pub fn print_terminal_report(report: &AuditReport) {
                     | QualityStatus::LowQualityLossy
                     | QualityStatus::Unreadable
             ) || !t.missing_tags.is_empty()
+                || t.error.is_some()
         })
         .collect();
 

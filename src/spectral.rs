@@ -27,7 +27,7 @@ const SAMPLE_POSITIONS: [f64; 4] = [0.20, 0.40, 0.60, 0.80];
 const MAX_SEQUENTIAL_SECS: f64 = 90.0;
 const SILENCE_RMS_THRESHOLD: f32 = 1e-5;
 const CUTOFF_DB_THRESHOLD: f32 = -65.0;
-const LOSSY_LOW_CUTOFF_HZ: f32 = 15_000.0;
+const LOSSY_LOW_CUTOFF_HZ: f32 = 16_500.0;
 const LOSSY_LOW_BITRATE_KBPS: u32 = 192;
 const SMOOTH_RADIUS: usize = 3;
 
@@ -35,6 +35,7 @@ const SMOOTH_RADIUS: usize = 3;
 pub struct SpectralResult {
     pub cutoff_hz: Option<f32>,
     pub sample_rate_hz: u32,
+    pub duration_secs: Option<f64>,
     pub is_lossless_codec: bool,
     pub quality_status: QualityStatus,
 }
@@ -400,6 +401,7 @@ pub fn analyze_spectrum(
     Ok(SpectralResult {
         cutoff_hz,
         sample_rate_hz,
+        duration_secs,
         is_lossless_codec: lossless,
         quality_status,
     })
@@ -473,6 +475,18 @@ mod tests {
         assert_eq!(
             classify_quality(None, 44_100, true, None, DEFAULT_MIN_CUTOFF_HZ),
             QualityStatus::Unreadable
+        );
+    }
+
+    #[test]
+    fn classifies_youtube_rip_lossy_as_low_quality() {
+        assert_eq!(
+            classify_quality(Some(15_800.0), 44_100, false, None, DEFAULT_MIN_CUTOFF_HZ),
+            QualityStatus::LowQualityLossy
+        );
+        assert_eq!(
+            classify_quality(Some(19_500.0), 44_100, false, Some(320), DEFAULT_MIN_CUTOFF_HZ),
+            QualityStatus::LossyOk
         );
     }
 }
