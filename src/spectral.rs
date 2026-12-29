@@ -17,10 +17,14 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 use symphonia::core::units::Time;
 
-use crate::models::QualityStatus;
+use crate::metadata;
+use crate::models::{QualityStatus, SpectrogramData};
 
 pub const DEFAULT_MIN_CUTOFF_HZ: f32 = 19_000.0;
 pub const SPECTRUM_PROFILE_BINS: usize = 64;
+const SPEC_FFT_SIZE: usize = 2048;
+const SPEC_MIN_DB: f32 = -120.0;
+const SPEC_MAX_DB: f32 = 0.0;
 const FFT_SIZE: usize = 4096;
 const HOP_SIZE: usize = 2048;
 const SEGMENT_SECS: f64 = 5.0;
@@ -441,6 +445,268 @@ pub fn analyze_spectrum(
     })
 }
 
+pub fn compute_spectrogram_pixels(
+    columns_power: &[Vec<f32>],
+    width: usize,
+    height: usize,
+) -> Vec<u8> {
+    if columns_power.is_empty() || width == 0 || height == 0 {
+        return vec![0u8; width.saturating_mul(height)];
+    }
+
+    let mut peak_power = 0.0f32;
+    for col in columns_power {
+        for &p in col {
+            if p > peak_power {
+                peak_power = p;
+            }
+        }
+    }
+
+    if peak_power <= 1e-18 {
+        return vec![0u8; width.saturating_mul(height)];
+    }
+
+    let num_cols = columns_power.len();
+    let db_span = (SPEC_MAX_DB - SPEC_MIN_DB).max(1.0);
+    let mut pixels = vec![0u8; width.saturating_mul(height)];
+
+    for x in 0..width {
+        let src_start = x * num_cols / width;
+        let src_end = ((x + 1) * num_cols / width).max(src_start + 1).min(num_cols);
+
+        for y in 0..height {
+            // y = 0 adalah Nyquist (paling atas), y = height - 1 adalah 0 Hz (bawah).
+            let freq_bin = height - 1 - y;
+            let mut max_p = 0.0f32;
+            for col in &columns_power[src_start..src_end] {
+                if let Some(&p) = col.get(freq_bin) {
+                    if p > max_p {
+                        max_p = p;
+                    }
+                }
+            }
+
+            let ratio = (max_p / peak_power).max(1e-12);
+            let db = (10.0 * ratio.log10()).clamp(SPEC_MIN_DB, SPEC_MAX_DB);
+            let norm = (db - SPEC_MIN_DB) / db_span;
+            pixels[y * width + x] = (norm * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+
+    pixels
+}
+
+fn push_stft_column(
+    frame: &[f32],
+    window: &[f32],
+    fft: &std::sync::Arc<dyn rustfft::Fft<f32>>,
+    fft_buf: &mut [Complex<f32>],
+    height_bins: usize,
+) -> Vec<f32> {
+    let num_bins = SPEC_FFT_SIZE / 2 + 1;
+    for (dst, (&s, &w)) in fft_buf.iter_mut().zip(frame.iter().zip(window.iter())) {
+        *dst = Complex::new(s * w, 0.0);
+    }
+    fft.process(fft_buf);
+
+    let mut col = Vec::with_capacity(height_bins);
+    for b in 0..height_bins {
+        let start = b * num_bins / height_bins;
+        let end = ((b + 1) * num_bins / height_bins)
+            .max(start + 1)
+            .min(num_bins);
+        let mut max_p = 0.0f32;
+        for bin in &fft_buf[start..end] {
+            let p = bin.re * bin.re + bin.im * bin.im;
+            if p > max_p {
+                max_p = p;
+            }
+        }
+        col.push(max_p);
+    }
+    col
+}
+
+pub fn generate_spectrogram(
+    path: &Path,
+    width_cols: usize,
+    height_bins: usize,
+    min_cutoff_hz: f32,
+) -> Result<SpectrogramData> {
+    let width = width_cols.clamp(64, 1024);
+    let height = height_bins.clamp(64, 512);
+
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| path.display().to_string());
+
+    let bitrate_kbps = metadata::extract_metadata(path)
+        .ok()
+        .and_then(|m| m.bitrate_kbps);
+    let spectral_info = analyze_spectrum(path, bitrate_kbps, min_cutoff_hz)?;
+
+    let file = File::open(path)
+        .with_context(|| format!("Gagal membuka file audio: {}", path.display()))?;
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+
+    let mut hint = Hint::new();
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+
+    let probed = symphonia::default::get_probe()
+        .format(
+            &hint,
+            mss,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .with_context(|| format!("Format audio tidak dikenali: {}", path.display()))?;
+
+    let mut format = probed.format;
+    let track = format
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .ok_or_else(|| anyhow!("Tidak ada audio track di {}", path.display()))?;
+
+    let track_id = track.id;
+    let codec = track.codec_params.codec;
+    let codec_name = symphonia::default::get_codecs()
+        .get_codec(codec)
+        .map(|c| c.short_name.to_ascii_uppercase())
+        .unwrap_or_else(|| "UNKNOWN".to_string());
+    let sample_rate_hz = track
+        .codec_params
+        .sample_rate
+        .ok_or_else(|| anyhow!("Sample rate tidak tersedia di {}", path.display()))?;
+    let channels = track
+        .codec_params
+        .channels
+        .map(|c| c.count() as u32)
+        .unwrap_or(2);
+    let est_frames = track.codec_params.n_frames;
+
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&track.codec_params, &DecoderOptions::default())
+        .with_context(|| format!("Gagal inisialisasi decoder: {}", path.display()))?;
+
+    // Target sekitar width_cols kolom STFT dengan batas memori konstan (rolling buffer).
+    let hop_samples = match est_frames {
+        Some(nf) if nf > SPEC_FFT_SIZE as u64 => {
+            ((nf as usize).saturating_sub(SPEC_FFT_SIZE) / width.max(1)).max(SPEC_FFT_SIZE / 2)
+        }
+        _ => (sample_rate_hz as usize / 4).max(SPEC_FFT_SIZE / 2),
+    };
+
+    let window = hann_window(SPEC_FFT_SIZE);
+    let mut planner = FftPlanner::<f32>::new();
+    let fft = planner.plan_fft_forward(SPEC_FFT_SIZE);
+    let mut fft_buf = vec![Complex::new(0.0f32, 0.0f32); SPEC_FFT_SIZE];
+
+    let mut rolling: Vec<f32> = Vec::with_capacity(SPEC_FFT_SIZE * 2);
+    let mut columns: Vec<Vec<f32>> = Vec::with_capacity(width.saturating_add(16));
+    let mut total_frames_decoded: u64 = 0;
+
+    loop {
+        let packet = match format.next_packet() {
+            Ok(p) => p,
+            Err(SymphoniaError::IoError(ref err)) if err.kind() == ErrorKind::UnexpectedEof => {
+                break;
+            }
+            Err(SymphoniaError::ResetRequired) => {
+                decoder.reset();
+                continue;
+            }
+            Err(_) => break,
+        };
+
+        if packet.track_id() != track_id {
+            continue;
+        }
+
+        let decoded = match decoder.decode(&packet) {
+            Ok(d) => d,
+            Err(SymphoniaError::DecodeError(_)) => continue,
+            Err(SymphoniaError::IoError(ref err)) if err.kind() == ErrorKind::UnexpectedEof => {
+                break;
+            }
+            Err(_) => break,
+        };
+
+        let spec = *decoded.spec();
+        let ch = spec.channels.count();
+        if ch == 0 {
+            continue;
+        }
+        let mut sample_buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
+        sample_buf.copy_interleaved_ref(decoded);
+        let interleaved = sample_buf.samples();
+
+        if ch == 1 {
+            total_frames_decoded += interleaved.len() as u64;
+            rolling.extend_from_slice(interleaved);
+        } else {
+            let inv_ch = 1.0 / ch as f32;
+            for frame in interleaved.chunks_exact(ch) {
+                total_frames_decoded += 1;
+                let sum: f32 = frame.iter().sum();
+                rolling.push(sum * inv_ch);
+            }
+        }
+
+        while rolling.len() >= SPEC_FFT_SIZE {
+            let col = push_stft_column(
+                &rolling[..SPEC_FFT_SIZE],
+                &window,
+                &fft,
+                &mut fft_buf,
+                height,
+            );
+            columns.push(col);
+
+            let drop_count = hop_samples.min(rolling.len());
+            rolling.drain(..drop_count);
+        }
+    }
+
+    if columns.is_empty() && rolling.len() >= 256 {
+        let mut padded = vec![0.0f32; SPEC_FFT_SIZE];
+        let copy_len = rolling.len().min(SPEC_FFT_SIZE);
+        padded[..copy_len].copy_from_slice(&rolling[..copy_len]);
+        columns.push(push_stft_column(&padded, &window, &fft, &mut fft_buf, height));
+    }
+
+    let decoded_dur = if sample_rate_hz > 0 {
+        total_frames_decoded as f64 / sample_rate_hz as f64
+    } else {
+        0.0
+    };
+    let duration_secs = spectral_info.duration_secs.unwrap_or(decoded_dur).max(decoded_dur);
+    let pixels = compute_spectrogram_pixels(&columns, width, height);
+
+    Ok(SpectrogramData {
+        path: path.to_path_buf(),
+        file_name,
+        codec_name,
+        channels,
+        sample_rate_hz,
+        bitrate_kbps,
+        duration_secs,
+        cutoff_hz: spectral_info.cutoff_hz,
+        quality_status: spectral_info.quality_status,
+        is_lossless_codec: spectral_info.is_lossless_codec,
+        width,
+        height,
+        min_db: SPEC_MIN_DB,
+        max_db: SPEC_MAX_DB,
+        pixels,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -538,5 +804,22 @@ mod tests {
             "expected high bins < -65 dB, got {:?}",
             &profile[52..]
         );
+    }
+
+    #[test]
+    fn spectrogram_pixels_reflect_band_limit() {
+        let width = 16;
+        let height = 32;
+        let mut col = vec![0.0f32; height];
+        for (i, val) in col.iter_mut().enumerate() {
+            // Energi hanya di setengah bawah (bin 0..20)
+            *val = if i < 20 { 1.0 } else { 0.0 };
+        }
+        let cols = vec![col; 8];
+        let pixels = compute_spectrogram_pixels(&cols, width, height);
+        assert_eq!(pixels.len(), width * height);
+        // Baris atas (y = 0, Nyquist) harus 0 (gelap), baris bawah (y = height - 1, 0 Hz) harus 255 (terang).
+        assert_eq!(pixels[0], 0);
+        assert_eq!(pixels[(height - 1) * width], 255);
     }
 }

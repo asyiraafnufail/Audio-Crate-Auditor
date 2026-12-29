@@ -94,3 +94,22 @@ pub struct AuditReport {
     pub tracks: Vec<TrackReport>,
     pub duplicate_groups: Vec<DuplicateGroup>,
 }
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SpectrogramData {
+    pub path: PathBuf,
+    pub file_name: String,
+    pub codec_name: String,
+    pub channels: u32,
+    pub sample_rate_hz: u32,
+    pub bitrate_kbps: Option<u32>,
+    pub duration_secs: f64,
+    pub cutoff_hz: Option<f32>,
+    pub quality_status: QualityStatus,
+    pub is_lossless_codec: bool,
+    pub width: usize,
+    pub height: usize,
+    pub min_db: f32,
+    pub max_db: f32,
+    pub pixels: Vec<u8>,
+}

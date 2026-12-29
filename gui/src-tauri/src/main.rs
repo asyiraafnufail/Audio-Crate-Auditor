@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 use tauri::{Emitter, State};
 
-use audio_crate_auditor::models::AuditReport;
+use audio_crate_auditor::models::{AuditReport, SpectrogramData};
 use audio_crate_auditor::{reporter, run_audit, spectral};
 
 #[derive(Default)]
@@ -99,6 +99,34 @@ fn reveal_in_explorer(path: String) -> Result<(), String> {
     }
 }
 
+#[tauri::command]
+async fn analyze_spectrogram(
+    path: String,
+    min_cutoff: Option<f32>,
+) -> Result<SpectrogramData, String> {
+    let target = PathBuf::from(path);
+    let cutoff = min_cutoff.unwrap_or(spectral::DEFAULT_MIN_CUTOFF_HZ);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        spectral::generate_spectrogram(&target, 520, 256, cutoff)
+    })
+    .await
+    .map_err(|err| format!("Spectrogram task failed: {err}"))?
+    .map_err(|err| format!("{err}"))
+}
+
+#[tauri::command]
+fn inspect_drop_target(path: String) -> Result<String, String> {
+    let target = std::path::Path::new(&path);
+    if target.is_dir() {
+        Ok("dir".to_string())
+    } else if target.is_file() {
+        Ok("file".to_string())
+    } else {
+        Err(format!("Path not found: {path}"))
+    }
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -106,7 +134,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             scan_crate,
             export_report,
-            reveal_in_explorer
+            reveal_in_explorer,
+            analyze_spectrogram,
+            inspect_drop_target
         ])
         .build(tauri::generate_context!());
 
