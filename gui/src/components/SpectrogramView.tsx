@@ -6,7 +6,6 @@ import {
   formatCutoff,
   formatDuration,
   formatPeakDbfs,
-  isClipping,
 } from "../types";
 
 export type SpectrogramPalette = "classic" | "inferno" | "grayscale";
@@ -209,9 +208,9 @@ export function SpectrogramView({
             <span className={`status-tag status-${data.quality_status}`}>
               {t.statusLabels[data.quality_status]}
             </span>
-            {isClipping(data.peak_dbfs, data.clipped_samples) && (
-              <span className="status-tag status-Unreadable">
-                {t.clippingBadge}
+            {data.clipping_level !== "Clean" && (
+              <span className={`status-tag clip-${data.clipping_level}`}>
+                {t.clippingLabels[data.clipping_level]}
               </span>
             )}
           </div>

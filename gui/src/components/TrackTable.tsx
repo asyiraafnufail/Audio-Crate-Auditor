@@ -9,7 +9,6 @@ import {
   formatDuration,
   formatFileSize,
   formatPeakDbfs,
-  isClipping,
   isFlaggedTrack,
 } from "../types";
 
@@ -370,15 +369,13 @@ export function TrackTable({
 
               <dt>{t.labelClipping}</dt>
               <dd>
-                {isClipping(
-                  selectedTrack.peak_dbfs,
-                  selectedTrack.clipped_samples
-                ) ? (
-                  <span className="status-tag status-Unreadable">
+                <span className={`status-tag clip-${selectedTrack.clipping_level}`}>
+                  {t.clippingLabels[selectedTrack.clipping_level]}
+                </span>
+                {selectedTrack.clipped_samples > 0 && (
+                  <div className="cell-sub">
                     {t.clippedSamplesCount(selectedTrack.clipped_samples)}
-                  </span>
-                ) : (
-                  t.clippingClean
+                  </div>
                 )}
               </dd>
 

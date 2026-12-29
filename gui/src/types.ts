@@ -7,6 +7,8 @@ export type QualityStatus =
 
 export type DuplicateKind = "Exact" | "Probable";
 
+export type ClippingLevel = "Clean" | "Safe" | "Normal" | "Heavy";
+
 export interface TrackReport {
   path: string;
   file_name: string;
@@ -26,6 +28,7 @@ export interface TrackReport {
   spectrum_profile: number[];
   peak_dbfs: number | null;
   clipped_samples: number;
+  clipping_level: ClippingLevel;
   quality_status: QualityStatus;
   is_lossless_format: boolean;
   duplicate_group_id: number | null;
@@ -76,6 +79,7 @@ export interface SpectrogramData {
   cutoff_hz: number | null;
   peak_dbfs: number | null;
   clipped_samples: number;
+  clipping_level: ClippingLevel;
   quality_status: QualityStatus;
   is_lossless_codec: boolean;
   width: number;
@@ -117,13 +121,6 @@ export function formatPeakDbfs(db: number | null): string {
   if (db === null || !Number.isFinite(db)) return "-";
   const sign = db >= 0 ? "+" : "";
   return `${sign}${db.toFixed(2)} dBFS`;
-}
-
-export function isClipping(
-  peakDbfs: number | null,
-  clippedSamples: number
-): boolean {
-  return (peakDbfs !== null && peakDbfs > 0.05) || clippedSamples >= 10;
 }
 
 export function isFlaggedTrack(track: TrackReport): boolean {

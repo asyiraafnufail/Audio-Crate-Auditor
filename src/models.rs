@@ -26,6 +26,26 @@ impl fmt::Display for QualityStatus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum ClippingLevel {
+    Clean,
+    Safe,
+    Normal,
+    Heavy,
+}
+
+impl fmt::Display for ClippingLevel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let label = match self {
+            Self::Clean => "CLEAN",
+            Self::Safe => "SAFE_CLIPPING",
+            Self::Normal => "NORMAL_CLIPPING",
+            Self::Heavy => "HEAVY_NOT_RECOMMENDED",
+        };
+        f.write_str(label)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum DuplicateKind {
     Exact,
     Probable,
@@ -61,6 +81,7 @@ pub struct TrackReport {
     pub spectrum_profile: Vec<f32>,
     pub peak_dbfs: Option<f32>,
     pub clipped_samples: u64,
+    pub clipping_level: ClippingLevel,
     pub quality_status: QualityStatus,
     pub is_lossless_format: bool,
     pub duplicate_group_id: Option<usize>,
@@ -109,6 +130,7 @@ pub struct SpectrogramData {
     pub cutoff_hz: Option<f32>,
     pub peak_dbfs: Option<f32>,
     pub clipped_samples: u64,
+    pub clipping_level: ClippingLevel,
     pub quality_status: QualityStatus,
     pub is_lossless_codec: bool,
     pub width: usize,

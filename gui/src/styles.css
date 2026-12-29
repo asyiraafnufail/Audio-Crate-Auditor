@@ -663,9 +663,21 @@ button.summary-cell.selected {
   color: var(--low-ink);
 }
 
-.status-Unreadable {
+.status-Unreadable,
+.clip-Heavy {
   background: var(--err-bg);
   color: var(--err-ink);
+}
+
+.clip-Clean,
+.clip-Safe {
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+}
+
+.clip-Normal {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
 }
 
 .table-empty {

@@ -13,7 +13,10 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 
-use crate::models::{AuditReport, AuditSummary, DuplicateGroup, DuplicateKind, QualityStatus, TrackReport};
+use crate::models::{
+    AuditReport, AuditSummary, ClippingLevel, DuplicateGroup, DuplicateKind, QualityStatus,
+    TrackReport,
+};
 
 fn extension_is_lossless(ext: &str) -> bool {
     matches!(ext, "flac" | "wav" | "aiff" | "aif")
@@ -58,6 +61,7 @@ pub fn audit_single_file(path: &Path, min_cutoff_hz: f32) -> TrackReport {
         spectrum_profile,
         peak_dbfs,
         clipped_samples,
+        clipping_level,
         sample_rate_hz,
         duration_secs,
         is_lossless_format,
@@ -68,6 +72,7 @@ pub fn audit_single_file(path: &Path, min_cutoff_hz: f32) -> TrackReport {
             spec.spectrum_profile,
             spec.peak_dbfs,
             spec.clipped_samples,
+            spec.clipping_level,
             Some(spec.sample_rate_hz).or(meta.sample_rate_hz),
             meta.duration_secs.or(spec.duration_secs),
             spec.is_lossless_codec,
@@ -80,6 +85,7 @@ pub fn audit_single_file(path: &Path, min_cutoff_hz: f32) -> TrackReport {
                 Vec::new(),
                 None,
                 0,
+                ClippingLevel::Clean,
                 meta.sample_rate_hz,
                 meta.duration_secs,
                 extension_is_lossless(&extension),
@@ -113,6 +119,7 @@ pub fn audit_single_file(path: &Path, min_cutoff_hz: f32) -> TrackReport {
         spectrum_profile,
         peak_dbfs,
         clipped_samples,
+        clipping_level,
         quality_status,
         is_lossless_format,
         duplicate_group_id: None,

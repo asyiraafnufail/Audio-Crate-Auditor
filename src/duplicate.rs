@@ -234,7 +234,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::models::QualityStatus;
+    use crate::models::{ClippingLevel, QualityStatus};
 
     fn make_track(
         name: &str,
@@ -262,6 +262,7 @@ mod tests {
             spectrum_profile: Vec::new(),
             peak_dbfs: Some(-0.5),
             clipped_samples: 0,
+            clipping_level: ClippingLevel::Clean,
             quality_status: QualityStatus::TrueLossless,
             is_lossless_format: true,
             duplicate_group_id: None,

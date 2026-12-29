@@ -18,7 +18,7 @@ use symphonia::core::probe::Hint;
 use symphonia::core::units::Time;
 
 use crate::metadata;
-use crate::models::{QualityStatus, SpectrogramData};
+use crate::models::{ClippingLevel, QualityStatus, SpectrogramData};
 
 pub const DEFAULT_MIN_CUTOFF_HZ: f32 = 19_000.0;
 pub const SPECTRUM_PROFILE_BINS: usize = 64;
@@ -43,10 +43,27 @@ pub struct SpectralResult {
     pub spectrum_profile: Vec<f32>,
     pub peak_dbfs: Option<f32>,
     pub clipped_samples: u64,
+    pub clipping_level: ClippingLevel,
     pub sample_rate_hz: u32,
     pub duration_secs: Option<f64>,
     pub is_lossless_codec: bool,
     pub quality_status: QualityStatus,
+}
+
+pub fn classify_clipping(peak_dbfs: Option<f32>, clipped_samples: u64) -> ClippingLevel {
+    let Some(peak) = peak_dbfs else {
+        return ClippingLevel::Clean;
+    };
+
+    if peak > 1.0 || clipped_samples > 500 {
+        ClippingLevel::Heavy
+    } else if peak > 0.3 || clipped_samples > 50 {
+        ClippingLevel::Normal
+    } else if peak >= -0.1 || clipped_samples > 0 {
+        ClippingLevel::Safe
+    } else {
+        ClippingLevel::Clean
+    }
 }
 
 fn update_peak_stats(samples: &[f32], max_abs: &mut f32, clipped: &mut u64) {
@@ -481,6 +498,7 @@ pub fn analyze_spectrum(
     };
 
     let peak_dbfs = amplitude_to_dbfs(max_abs);
+    let clipping_level = classify_clipping(peak_dbfs, clipped_samples);
     let quality_status =
         classify_quality(cutoff_hz, sample_rate_hz, lossless, bitrate_kbps, min_cutoff_hz);
 
@@ -489,6 +507,7 @@ pub fn analyze_spectrum(
         spectrum_profile,
         peak_dbfs,
         clipped_samples,
+        clipping_level,
         sample_rate_hz,
         duration_secs,
         is_lossless_codec: lossless,
@@ -742,6 +761,9 @@ pub fn generate_spectrogram(
     let duration_secs = spectral_info.duration_secs.unwrap_or(decoded_dur).max(decoded_dur);
     let pixels = compute_spectrogram_pixels(&columns, width, height);
 
+    let full_peak_dbfs = amplitude_to_dbfs(full_max_abs).or(spectral_info.peak_dbfs);
+    let full_clipping_level = classify_clipping(full_peak_dbfs, full_clipped_samples);
+
     Ok(SpectrogramData {
         path: path.to_path_buf(),
         file_name,
@@ -751,8 +773,9 @@ pub fn generate_spectrogram(
         bitrate_kbps,
         duration_secs,
         cutoff_hz: spectral_info.cutoff_hz,
-        peak_dbfs: amplitude_to_dbfs(full_max_abs).or(spectral_info.peak_dbfs),
+        peak_dbfs: full_peak_dbfs,
         clipped_samples: full_clipped_samples,
+        clipping_level: full_clipping_level,
         quality_status: spectral_info.quality_status,
         is_lossless_codec: spectral_info.is_lossless_codec,
         width,
@@ -894,5 +917,16 @@ mod tests {
         let clean_db = amplitude_to_dbfs(clean_max).unwrap_or(0.0);
         assert!(clean_db < -5.9 && clean_db > -6.1, "expected ~-6 dBFS, got {clean_db}");
         assert_eq!(clean_clipped, 0);
+    }
+
+    #[test]
+    fn classifies_four_clipping_tiers() {
+        assert_eq!(classify_clipping(None, 0), ClippingLevel::Clean);
+        assert_eq!(classify_clipping(Some(-1.2), 0), ClippingLevel::Clean);
+        assert_eq!(classify_clipping(Some(0.0), 12), ClippingLevel::Safe);
+        assert_eq!(classify_clipping(Some(0.6), 40), ClippingLevel::Normal);
+        assert_eq!(classify_clipping(Some(0.1), 120), ClippingLevel::Normal);
+        assert_eq!(classify_clipping(Some(1.3), 10), ClippingLevel::Heavy);
+        assert_eq!(classify_clipping(Some(0.2), 600), ClippingLevel::Heavy);
     }
 }

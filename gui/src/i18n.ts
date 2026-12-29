@@ -73,9 +73,13 @@ export interface Messages {
   labelCutoff: string;
   labelPeak: string;
   labelClipping: string;
-  clippingBadge: string;
-  clippingClean: string;
   clippedSamplesCount: (n: number) => string;
+  clippingLabels: {
+    Clean: string;
+    Safe: string;
+    Normal: string;
+    Heavy: string;
+  };
   labelArtist: string;
   labelTitle: string;
   labelBpmKey: string;
@@ -195,9 +199,13 @@ export const MESSAGES: Record<Locale, Messages> = {
     labelCutoff: "Cutoff",
     labelPeak: "Peak",
     labelClipping: "Clipping",
-    clippingBadge: "Clipping",
-    clippingClean: "Clean",
     clippedSamplesCount: (n) => `${n.toLocaleString("en-US")} clipped`,
+    clippingLabels: {
+      Clean: "Clean",
+      Safe: "Safe Clipping",
+      Normal: "Normal Clipping",
+      Heavy: "Heavy (Not Recommended)",
+    },
     labelArtist: "Artist",
     labelTitle: "Title",
     labelBpmKey: "BPM / Key",
@@ -317,9 +325,13 @@ export const MESSAGES: Record<Locale, Messages> = {
     labelCutoff: "Cutoff",
     labelPeak: "Peak",
     labelClipping: "Clipping",
-    clippingBadge: "Clipping",
-    clippingClean: "Aman",
     clippedSamplesCount: (n) => `${n.toLocaleString("id-ID")} klip`,
+    clippingLabels: {
+      Clean: "Aman",
+      Safe: "Clipping Aman",
+      Normal: "Clipping Normal",
+      Heavy: "Berat (Tidak Direkomendasikan)",
+    },
     labelArtist: "Artist",
     labelTitle: "Title",
     labelBpmKey: "BPM / Key",
