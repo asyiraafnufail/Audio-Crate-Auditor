@@ -156,6 +156,14 @@ export function TrackTable({
       <div className={`results-layout ${selectedTrack ? "has-detail" : ""}`}>
         <div className="table-wrap">
           <table className="data-table">
+            <colgroup>
+              <col />
+              <col style={{ width: "132px" }} />
+              <col style={{ width: "88px" }} />
+              <col style={{ width: "86px" }} />
+              <col style={{ width: "66px" }} />
+              <col style={{ width: "130px" }} />
+            </colgroup>
             <thead>
               <tr>
                 <th>
@@ -263,7 +271,14 @@ export function TrackTable({
                       <td className="cell-mono">
                         {formatDuration(track.duration_secs)}
                       </td>
-                      <td className="cell-sub">
+                      <td
+                        className="cell-sub"
+                        title={
+                          track.missing_tags.length > 0
+                            ? track.missing_tags.join(", ")
+                            : undefined
+                        }
+                      >
                         {track.missing_tags.length > 0
                           ? track.missing_tags.join(", ")
                           : "-"}
@@ -344,12 +359,12 @@ export function TrackTable({
               </dd>
 
               <dt>{t.labelCutoff}</dt>
-              <dd className="cell-mono">
+              <dd className="detail-mono">
                 {formatCutoff(selectedTrack.cutoff_hz)}
               </dd>
 
               <dt>{t.labelPeak}</dt>
-              <dd className="cell-mono">
+              <dd className="detail-mono">
                 {formatPeakDbfs(selectedTrack.peak_dbfs)}
               </dd>
 
@@ -374,7 +389,7 @@ export function TrackTable({
               <dd>{selectedTrack.title ?? "-"}</dd>
 
               <dt>{t.labelBpmKey}</dt>
-              <dd className="cell-mono">
+              <dd className="detail-mono">
                 {selectedTrack.bpm ?? "-"} / {selectedTrack.initial_key ?? "-"}
               </dd>
 
@@ -382,26 +397,26 @@ export function TrackTable({
               <dd>{selectedTrack.has_artwork ? t.artworkPresent : t.artworkMissing}</dd>
 
               <dt>{t.labelBitrate}</dt>
-              <dd className="cell-mono">
+              <dd className="detail-mono">
                 {selectedTrack.bitrate_kbps
                   ? `${selectedTrack.bitrate_kbps} kbps`
                   : "-"}
               </dd>
 
               <dt>{t.labelSampleRate}</dt>
-              <dd className="cell-mono">
+              <dd className="detail-mono">
                 {selectedTrack.sample_rate_hz
                   ? `${selectedTrack.sample_rate_hz} Hz`
                   : "-"}
               </dd>
 
               <dt>{t.labelDuration}</dt>
-              <dd className="cell-mono">
+              <dd className="detail-mono">
                 {formatDuration(selectedTrack.duration_secs)}
               </dd>
 
               <dt>{t.labelSize}</dt>
-              <dd className="cell-mono">
+              <dd className="detail-mono">
                 {formatFileSize(selectedTrack.file_size_bytes)}
               </dd>
 
@@ -413,19 +428,19 @@ export function TrackTable({
               </dd>
 
               <dt>{t.labelDuplicateGroup}</dt>
-              <dd className="cell-mono">
+              <dd className="detail-mono">
                 {selectedTrack.duplicate_group_id ?? "-"}
               </dd>
 
               <dt>BLAKE3</dt>
-              <dd className="cell-mono">
+              <dd className="detail-mono">
                 {selectedTrack.blake3_hash
                   ? `${selectedTrack.blake3_hash.slice(0, 16)}...`
                   : "-"}
               </dd>
 
               <dt>{t.labelLocation}</dt>
-              <dd className="cell-mono">{selectedTrack.path}</dd>
+              <dd className="detail-mono">{selectedTrack.path}</dd>
             </dl>
 
             {selectedTrack.error && (
