@@ -4,3 +4,18 @@ audit_report.json
 gui/node_modules/
 gui/dist/
 gui/src-tauri/target/
+
+# AI / Agent files
+GEMINI.md
+AGENT_PLAN.md
+AGENTS.md
+AGENTS.local.md
+CLAUDE.md
+.gemini/
+.claude/
+.cursor/
+.cursorrules
+.windsurfrules
+.antigravity/
+anti-slop/
+.antislop-pixel/
